@@ -1,38 +1,44 @@
 =====================================================================
-LOCAL CO-OP FOR PAO PAO  (unofficial mod)  -  version 0.3.2
+LOCAL CO-OP FOR PAO PAO  (unofficial mod)  -  version 0.4.0
 =====================================================================
 
 Play with two players on the SAME PC using two gamepads: the screen is split in two
 (one game window on the left, one on the right), or one screen per player if you have two.
 
 REQUIREMENTS
-  - PAO PAO (full game) installed in Steam, with Steam running and signed in.
+  - PAO PAO (full game) installed in Steam.
   - Windows 10 or 11 (64-bit).
   - Two Xbox-compatible gamepads (XInput), plugged in BEFORE starting.
-  - Nothing else to install.
+  - Nothing else to install: everything is in the zip.
 
-INSTALL AND PLAY
-  1. Extract the WHOLE zip into a folder (it does not need to be in the game folder).
-  2. Double-click  PaoPaoLocalCoop.exe
-  3. On first run it offers to install the mod in the game folder (click Yes), then prepares
-     the game for 1 to 3 minutes: a window opens and closes by itself, don't touch anything.
-     Then the two game windows open on the menu.
-  4. To play again: double-click PaoPaoLocalCoop.exe again.
+INSTALL
+  1. Game folder: in Steam, right-click PAO PAO > Manage > Browse local files.
+  2. Extract the WHOLE zip into that folder. winhttp.dll must end up next to PaoPao.exe.
+     With Windows' "Extract all", remove "PaoPaoLocalCoop_v0.4.0" from the end of the suggested path:
+     otherwise the files go into a subfolder and the mod does not load.
+     (If you already use BepInEx 6 in this game, only take BepInEx\plugins\CoopLocal.dll.)
+  3. Start the game from Steam. The FIRST start takes 1 to 3 minutes, with no window or a black one:
+     the mod loader prepares its files. The next ones are normal.
 
-HOW TO PLAY TOGETHER
-  - In one window: LOCAL CO-OP > HOST, then pick a world (or "+" for a new world), like in solo.
-  - In the other window: LOCAL CO-OP > JOIN. Order doesn't matter: "Join" waits until the game
-    is open, then enters by itself (Cancel button to stop).
-  - The normal (online) CO-OP button is unchanged.
+UPDATING FROM 0.3.x
+  Same steps, and accept to replace the files. Then delete the old
+  PaoPaoLocalCoop.exe and its mod_files folder. Do not use the old program anymore: it would put the old version back.
 
-TWO SCREENS
-  With two screens or more, the launcher asks at start:
-  - Split screen: both windows side by side on the screen of your choice.
-  - One screen per player: each window fills its own screen (full picture, normal text size).
-    You can also choose to hide the taskbar while playing (it comes back when the game closes).
-    Choose which player goes on which screen; "Identify screens" shows each screen's number.
-  Tick "Don't ask again" to keep your choice. To change it later: PaoPaoLocalCoop.exe --screens
-  If a chosen screen is no longer connected, the launcher asks again.
+PLAY
+  1. Start PAO PAO from Steam as usual, then choose LOCAL CO-OP > PLAY in the main menu.
+     The game closes and reopens as two windows.
+  2. In one window: LOCAL CO-OP > HOST, then pick a world (or "+" for a new world), like in solo.
+  3. In the other window: LOCAL CO-OP > JOIN. Order doesn't matter: "Join" waits until the game
+     is open, then enters by itself (Cancel button to stop).
+  Solo and the normal (online) CO-OP button are unchanged.
+
+OPTIONS  (LOCAL CO-OP > OPTIONS, before you press PLAY)
+  - Display: split screen, one screen each, or ask every time (with two screens or more).
+  - Screen, or Player 1 / Player 2: which screen to use. "Identify screens" shows each screen's number.
+  - Taskbar in game: visible, or hidden while the game is in front.
+  - Auto start: skip the menus; the left window loads the last world played and the right one joins it.
+  If a chosen screen is no longer connected, the game tells you before starting.
+  The same settings are in BepInEx\config\local.paopao.cooplocal.cfg.
 
 CONTROLS
   - Each player uses their own gamepad. First gamepad plugged in = left window,
@@ -43,29 +49,32 @@ CONTROLS
 
 SAVES
   The world belongs to the host: it is the same file as in solo.
-  The joining player is stored inside that world (as "Player 2").
+  The host plays their solo character: same items, money, quests and house, in solo and in co-op.
+  The joining player is stored inside that world (as "Player 2") and finds their character again each time.
+  Up to 0.3.2, the host played a separate character in co-op. If a world has such a character, 0.4.0 makes it
+  your character when you host that world. If the world also has a solo character, the game asks which one to
+  play; the other one stays in the file. The original world is first copied to
+  %LOCALAPPDATA%\PaoPaoLocalCoop\backups
   Back up your saves before trying (folder  %USERPROFILE%\AppData\LocalLow\ArtDock\PaoPao).
 
-OPTIONS  (options.ini file, next to the launcher)
-  - Taskbar: hidden while playing, or visible (default).
-  - Automatic start (auto_start=yes): skipping the menu, the left window loads the last world
-    played and the right window joins it by itself.
-  - Screens: split screen or one screen per player, and whether to ask at start.
-  - Game folder, if automatic detection cannot find it.
-
 TROUBLESHOOTING
-  - The game must be closed before starting the launcher.
-  - If the taskbar stays hidden (option enabled): run  PaoPaoLocalCoop.exe --show-taskbar
-  - Logs: %LOCALAPPDATA%\PaoPaoLocalCoop\  and, in the game folder, BepInEx\LogOutput.log
-  - After a game update, the setup (1 to 3 min) may run once again.
+  - No LOCAL CO-OP entry in the main menu: check that winhttp.dll and the BepInEx and dotnet folders are
+    next to PaoPao.exe.
+  - A third "PaoPao" process without a window is normal: it reads the gamepads for both windows
+    (Windows only gives gamepad input to the window in front). It stops when both windows are closed.
+  - The taskbar stays hidden after a crash: start the game once, it comes back.
+  - Logs: BepInEx\LogOutput.log, LogOutput.1.log... and %LOCALAPPDATA%\PaoPaoLocalCoop\logs
   - A game update can break the mod: it relies on an internal test tool from the developers.
     It may stop working at any time.
 
 UNINSTALL
-  Run  PaoPaoLocalCoop.exe --uninstall  (close the game first). Your saves are not touched.
+  Delete winhttp.dll, doorstop_config.ini, .doorstop_version, and the BepInEx and dotnet folders from the
+  game folder. If you use other BepInEx mods, only delete BepInEx\plugins\CoopLocal.dll.
+  Your saves are not touched.
 
 IMPORTANT
   Unofficial fan mod, not affiliated with the developers (ArtDock). Use at your own risk.
-  No game file is modified: files are added to the game folder.
+  No game file is modified. This package contains no game file.
+  See PaoPaoLocalCoop_LICENSES.txt for the components used (BepInEx, etc.).
   Play with the game you bought. This mod is not a way to play without owning the game.
-  See LICENSES.txt for the components used (BepInEx, etc.).
+  Source code: https://github.com/fayssalmechmeche/PaoPaoLocalCoop

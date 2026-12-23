@@ -1,9 +1,12 @@
 using System;
+using System.IO;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using PawPaw.Architecture.Dependency;
 using PawPaw.Debug.Multiplayer;
 using PawPaw.Game.Services.GameState;
+using PawPaw.Game.Services.Network.Modules.Connection.Data;
+using PawPaw.Game.Services.Network.Modules.Lobby;
 using PawPaw.Game.Services.Network.Modules.Session;
 using PawPaw.Game.Services.Platform;
 using Unity.Netcode;
@@ -26,6 +29,7 @@ public static class Session
     private const float WaitHostMenu = 120f;
     private const float ConnectTimeout = 20f;
     private const int MaxTries = 3;
+    private const int Player2Index = 2;           // player 2's character is saved under "0002" in the world
 
     // Signals visible to the other window (same Windows session).
     private const string HostReadySignal = "Local\\PaoPaoCoopLocalGameOpen";
@@ -37,6 +41,7 @@ public static class Session
     private static IGameStateLoader _loader;
     private static EventWaitHandle _readySignal;
 
+    private static bool _autoStarted;
     private static int _tries;
     private static float _joinT;
 
@@ -54,8 +59,9 @@ public static class Session
         try
         {
             if (Role.AutoStart && _t < 1f) return;
-            if (Role.AutoStart && _step == Step.Idle && Join == JoinState.Idle)
+            if (Role.AutoStart && !_autoStarted)
             {
+                _autoStarted = true; // once: afterwards, the players use the menu
                 if (Role.Current == CoopRole.Host) Go(Step.WaitMenu);
                 else StartJoin(WaitHostAuto);
             }
@@ -95,10 +101,55 @@ public static class Session
         FastStart.ResolveDependencies();
         var wsm = FastStart._worldStateManager;
         if (wsm == null || FastStart._connectionModule == null) { Fail("HOTE : le jeu n'est pas pret, reessaie dans quelques secondes.", "HOST: the game is not ready, try again in a few seconds."); return false; }
-        Log.LogInfo($"HOST: loading world '{worldName}' ({worldId})");
-        _worldTask = wsm.SetCurrentWorld(worldId);
-        Go(Step.LoadingWorld);
+        string file = WorldFile(worldId), account = AccountPayload().PlatformUserId;
+        var status = HostCharacter.Check(HostCharacter.Read(file), account);
+        if (status == HostCharacter.Status.Ask && !Settings.IsCharacterChosen(worldId))
+        {
+            LocalMenu.AskCharacter(useOld =>
+            {
+                if (useOld && !UseOldCharacter(file, account)) return;
+                Settings.SetCharacterChosen(worldId);
+                LoadWorld(worldId, worldName);
+            });
+            return true;
+        }
+        if (status == HostCharacter.Status.MoveOld && !UseOldCharacter(file, account)) return false;
+        LoadWorld(worldId, worldName);
         return true;
+    }
+
+    private static void LoadWorld(string worldId, string worldName)
+    {
+        Log.LogInfo($"HOST: loading world '{worldName}' ({worldId})");
+        _worldTask = FastStart._worldStateManager.SetCurrentWorld(worldId);
+        Go(Step.LoadingWorld);
+    }
+
+    // ---------------------------------------------------------------- host's character
+
+    // Name and account of this player, exactly as in the solo mode.
+    private static ConnectionPayload AccountPayload() => FastStart._networkService.GetModule<NetworkLobbyModule>().GetPayload();
+
+    private static string WorldFile(string worldId) =>
+        Path.Combine(UnityEngine.Application.persistentDataPath, "Data", "Worlds", worldId + ".data");
+
+    // Gives the progress made in local co-op before 0.4.0 to the player's account (see HostCharacter).
+    private static bool UseOldCharacter(string file, string account)
+    {
+        try
+        {
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PaoPaoLocalCoop", "backups");
+            string backup = HostCharacter.SwapFile(file, account, folder);
+            Log.LogInfo("HOST: co-op progress from an older version moved to the player's account. Original world: " + backup);
+            return true;
+        }
+        catch (Exception e)
+        {
+            // Loading the world anyway would show an empty character.
+            Log.LogError("HOST: " + e);
+            Fail("HOTE : la progression de ce monde n'a pas pu être récupérée. " + e.Message, "HOST: this world's progress could not be recovered. " + e.Message);
+            return false;
+        }
     }
 
     private static void TickHost()
@@ -122,44 +173,55 @@ public static class Session
                     Go(Step.Done);
                     return;
                 }
-                Log.LogInfo($"HOST: loading last played world '{world.WorldName}' ({world.WorldId})");
-                _worldTask = wsm.SetCurrentWorld(world.WorldId);
-                Go(Step.LoadingWorld);
+                string file = WorldFile(world.WorldId), account = AccountPayload().PlatformUserId;
+                var status = HostCharacter.Check(HostCharacter.Read(file), account);
+                if (status == HostCharacter.Status.MoveOld && !UseOldCharacter(file, account)) { Go(Step.Done); return; }
+                if (status == HostCharacter.Status.Ask && !Settings.IsCharacterChosen(world.WorldId))
+                    Log.LogWarning("HOST: this world has a solo and an older co-op character: using the solo one. Host it from the menu to choose.");
+                LoadWorld(world.WorldId, world.WorldName);
                 return;
 
             case Step.LoadingWorld:
                 bool loaded = _worldTask.Status != UniTaskStatus.Pending;
                 if (!loaded && _stepT < WorldLoadTimeout) return;
                 Log.LogInfo($"HOST: world ready (state={_worldTask.Status}), opening the local co-op game");
-                FastStart.SetupConnectionData(0);
+                FastStart.SetupConnectionData(0); // connection on this PC, but as the test player "0000"...
+                var me = AccountPayload();        // ...replaced by the player's account, which owns the solo progress
+                NetworkManager.Singleton.NetworkConfig.ConnectionData = ConnectionPayload.Serialize(me);
+                Log.LogInfo($"HOST: playing as '{me.Nickname}' (account {(string.IsNullOrEmpty(me.PlatformUserId) ? "missing" : "found")})");
                 FastStart._connectionModule.StartHost();
                 Go(Step.Started);
                 return;
 
             case Step.Started:
                 var nm = NetworkManager.Singleton;
-                if (nm == null || !nm.IsHost) { TimedOut(15f, "la partie ne s'est pas ouverte", "the game did not open"); return; }
-                // The game accepts connections: notify the other window.
-                _readySignal ??= new EventWaitHandle(false, EventResetMode.ManualReset, HostReadySignal);
-                // Like the developers' tool: once the game is open, load the game map.
-                _loader = Container.Resolve<IGameStateLoader>();
-                Log.LogInfo($"HOST: game open, loading the map (current state={_loader.CurrentState})");
-                if (_loader.CurrentState != GameStateType.Gameplay) _loader.TransitionTo(GameStateType.Gameplay);
+                var session = nm != null && nm.IsHost ? UnityEngine.Object.FindObjectOfType<NetworkSessionInstance>() : null;
+                if (session == null || !session.IsSpawned) { TimedOut(20f, "la partie ne s'est pas ouverte", "the game did not open"); return; }
+                // Loads the map, then creates the characters. The map must not be loaded separately: the
+                // game would wait for a second loading forever, and "Quit to menu" would no longer work.
+                Log.LogInfo("HOST: game open, starting the session (map and characters)");
+                session.StartGame();
                 Go(Step.LoadingMap);
                 return;
 
             case Step.LoadingMap:
-                // Once the map is loaded, start the session: this is what creates the characters.
-                if (_loader.CurrentState != GameStateType.Gameplay || !_loader.Ready) { TimedOut(60f, "la carte ne se charge pas", "the map does not load"); return; }
-                var session = UnityEngine.Object.FindObjectOfType<NetworkSessionInstance>();
-                if (session == null) { TimedOut(60f, "pas de session", "no session"); return; }
-                if (!session.IsGameStarted)
-                {
-                    Log.LogInfo("HOST: map loaded, starting the session (creating the characters)");
-                    session.StartGame();
-                }
-                else Log.LogInfo("HOST: map loaded, session already started");
+                var started = UnityEngine.Object.FindObjectOfType<NetworkSessionInstance>();
+                _loader ??= Container.Resolve<IGameStateLoader>();
+                if (started == null || !started.IsGameStarted || _loader.CurrentState != GameStateType.Gameplay || !_loader.Ready) { TimedOut(90f, "la carte ne se charge pas", "the map does not load"); return; }
+                // Everything is ready: notify the other window.
+                _readySignal ??= new EventWaitHandle(false, EventResetMode.ManualReset, HostReadySignal);
+                Log.LogInfo("HOST: map loaded, player 2 can join");
                 Go(Step.Done);
+                return;
+
+            case Step.Done:
+                var net = NetworkManager.Singleton;
+                if (_readySignal == null || (net != null && net.IsHost)) return;
+                // Back to the menu: stop telling the other window that a game is open, and allow hosting again.
+                _readySignal.Dispose();
+                _readySignal = null;
+                Role.Current = CoopRole.None;
+                Log.LogInfo("HOST: game closed");
                 return;
         }
     }
@@ -233,6 +295,14 @@ public static class Session
                 }
                 Connect();
                 return;
+
+            case JoinState.Connected:
+                if (nm != null && nm.IsConnectedClient) return;
+                // Back to the menu (left the game, or the host closed it): the player can join or host again.
+                Log.LogInfo($"CLIENT: no longer connected (reason given by the game: '{nm?.DisconnectReason}')");
+                Join = JoinState.Idle;
+                Role.Current = CoopRole.None;
+                return;
         }
     }
 
@@ -244,6 +314,7 @@ public static class Session
         FastStart.ResolveDependencies();
         PlatformDebug.UserIdOverride = "local-coop-player-2";
         Log.LogInfo($"CLIENT: connection attempt {_tries}/{MaxTries}");
+        FastStart.ClientIndex = Player2Index; // the game's tool adds 1 on each attempt, and a new number means a new character
         FastStart.StartClient();
     }
 }

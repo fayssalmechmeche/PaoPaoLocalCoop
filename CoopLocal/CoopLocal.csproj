@@ -4,7 +4,14 @@
     <AssemblyName>CoopLocal</AssemblyName>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <GamePath>C:\Program Files (x86)\Steam\steamapps\common\PaoPao</GamePath>
+    <!-- Same sources -> same DLL, without local paths or a separate .pdb. -->
+    <Version>0.4.0</Version>
+    <Description>Local co-op mod for PAO PAO</Description>
+    <RepositoryUrl>https://github.com/fayssalmechmeche/PaoPaoLocalCoop</RepositoryUrl>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=/CoopLocal</PathMap>
+    <DebugType>none</DebugType>
+    <GamePath Condition="'$(GamePath)' == ''">C:\Program Files (x86)\Steam\steamapps\common\PaoPao</GamePath>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="BepInEx.Core"><HintPath>$(GamePath)\BepInEx\core\BepInEx.Core.dll</HintPath><Private>false</Private></Reference>

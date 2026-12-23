@@ -3,7 +3,7 @@ Third-party components included in this package
 
 BepInEx (BepInEx 6, IL2CPP) - mod loader
   https://github.com/BepInEx/BepInEx  -  LGPL-2.1 licence
-  Included unmodified in mod_files\BepInEx\core, winhttp.dll (Unity Doorstop),
+  Included unmodified in BepInEx\core, winhttp.dll (Unity Doorstop),
   doorstop_config.ini and the dotnet folder. Source code available at the address above.
 
 Unity Doorstop (winhttp.dll)
@@ -12,6 +12,6 @@ Unity Doorstop (winhttp.dll)
 HarmonyX / 0Harmony, MonoMod, Il2CppInterop, Cpp2IL, AsmResolver, Mono.Cecil, Iced, Capstone:
   libraries used by BepInEx, under their own licences (MIT / LGPL / Apache).
 
-.NET runtime (in PaoPaoLocalCoop.exe and in the dotnet folder) - MIT licence, (c) .NET Foundation
+.NET runtime (dotnet folder) - MIT licence, (c) .NET Foundation
 
 PAO PAO belongs to its authors (ArtDock). This package contains no game file.

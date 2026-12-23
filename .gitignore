@@ -1,8 +1,7 @@
 bin/
 obj/
-publish/
 output/
-bepinex_base/
 *.zip
 *.dmp
 *.log
+bepinex_base/

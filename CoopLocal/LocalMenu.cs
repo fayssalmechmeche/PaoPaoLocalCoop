@@ -2,13 +2,16 @@ using System;
 using HarmonyLib;
 using PawPaw.Game.Services.Network.Modules.Lobby;
 using PawPaw.Game.Systems.GameModals;
+using PawPaw.UI.Common.Navigation;
 using PawPaw.UI.Common.PawButton.Core;
 using PawPaw.UI.Menu.Main;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.EventSystems;
 using UnityEngine.Localization.Components;
 using UnityEngine.Localization.Settings;
+using UnityEngine.UI;
 
 namespace CoopLocal;
 
@@ -17,6 +20,8 @@ namespace CoopLocal;
 //  - "Host": the solo mode world selection screen (existing or new world), then a local game;
 //  - "Join": waits until a local game is open in the other window, then joins it.
 // The regular "Co-op" button restores the original (online) Co-op tab.
+// On a normal launch, the two buttons are "Play", which opens the two co-op windows (see Launcher), and "Options"
+// (see OptionsMenu).
 public static class LocalMenu
 {
     private static UIMenuView _menu;
@@ -68,6 +73,8 @@ public static class LocalMenu
         try
         {
             TickMenu(dt);
+            TickSelection(dt);
+            if (!Role.Active) { OptionsMenu.Tick(dt); return; }
             TickJoin();
             if (Session.Error != "")
             {
@@ -95,25 +102,45 @@ public static class LocalMenu
     private static void CreateButton()
     {
         var coop = _menu._coopButton;
-        var go = UnityEngine.Object.Instantiate(coop.gameObject, coop.transform.parent);
-        go.name = "CoopLocalButton";
-        go.transform.SetSiblingIndex(coop.transform.GetSiblingIndex() + 1);
-        _localButton = go.GetComponent<PawButton>();
+        _localTab = false;
+        _localButton = CloneButton(coop, "CoopLocalButton", OnLocalClicked);
+        _localButton.transform.SetSiblingIndex(coop.transform.GetSiblingIndex() + 1);
+        SetLabel(_localButton.gameObject, T("Coop locale", "Local co-op"));
+        TightenMenu(coop.transform);
+        if (!Role.Active) OptionsMenu.Build(_menu);
+        Log.LogInfo("Menu: \"Local co-op\" button added");
+    }
+
+    // Copy of a menu button, next to the original, with its own action.
+    public static PawButton CloneButton(PawButton source, string name, Action click)
+    {
+        var go = UnityEngine.Object.Instantiate(source.gameObject, source.transform.parent);
+        go.name = name;
+        var button = go.GetComponent<PawButton>();
         // The copy keeps the actions registered in the game's editor: we disable them and add ours.
-        var clicked = _localButton.Clicked;
+        var clicked = button.Clicked;
         for (int i = 0; i < clicked.GetPersistentEventCount(); i++) clicked.SetPersistentListenerState(i, UnityEventCallState.Off);
         clicked.RemoveAllListeners();
-        clicked.AddListener((UnityAction)(Action)OnLocalClicked);
-        SetLabel(go, T("Coop locale", "Local co-op"));
+        clicked.AddListener((UnityAction)(Action)(() =>
+        {
+            try { click(); }
+            catch (Exception e) { Log.LogError($"Menu: {name}: {e}"); }
+        }));
+        return button;
+    }
 
-        var parts = "";
-        foreach (var c in go.GetComponentsInChildren<Component>(true)) parts += c.GetIl2CppType().Name + " ";
-        Log.LogInfo($"Menu: \"Local co-op\" button added (persistent={clicked.GetPersistentEventCount()}): {parts}");
+    // One more entry pushes "Quit" under the news banners on a 16:9 screen: bring the entries 10% closer.
+    private static void TightenMenu(Transform entry)
+    {
+        var layout = entry.parent.GetComponent<VerticalLayoutGroup>();
+        if (layout == null) { Log.LogWarning("Menu: no vertical layout, spacing unchanged"); return; }
+        float step = entry.GetComponent<RectTransform>().rect.height + layout.spacing;
+        layout.spacing -= step * 0.1f;
     }
 
     // ---------------------------------------------------------------- labels
 
-    private static void SetLabel(GameObject go, string text)
+    public static void SetLabel(GameObject go, string text)
     {
         foreach (var loc in go.GetComponentsInChildren<LocalizeStringEvent>(true)) loc.enabled = false;
         foreach (var tmp in go.GetComponentsInChildren<TMP_Text>(true)) tmp.text = text;
@@ -131,14 +158,17 @@ public static class LocalMenu
     private static void EnterLocalTab()
     {
         _localTab = true;
-        SetLabel(_menu._createLobbyButton.gameObject, T("Héberger", "Host"));
-        SetLabel(_menu._findLobbyButton.gameObject, T("Rejoindre", "Join"));
+        SetLabel(_menu._createLobbyButton.gameObject, Role.Active ? T("Héberger", "Host") : T("Jouer", "Play"));
+        SetLabel(_menu._findLobbyButton.gameObject, Role.Active ? T("Rejoindre", "Join") : T("Options", "Options"));
+        try { _menu._networkModeSwitcher?.SetShown(false); } // Steam / Epic: online co-op only
+        catch (Exception e) { Log.LogWarning("Menu: network mode: " + e.Message); }
     }
 
     private static void LeaveLocalTab()
     {
         if (!_localTab) return;
         _localTab = false;
+        OptionsMenu.Hide();
         if (_menu == null) return;
         RestoreLabel(_menu._createLobbyButton.gameObject);
         RestoreLabel(_menu._findLobbyButton.gameObject);
@@ -201,12 +231,73 @@ public static class LocalMenu
         _joinModal = null;
     }
 
-    private static void ShowMessage(string text)
+    // After a dialog, the gamepad can be left with nothing selected: select the entry that opened it again.
+    private static float _selectionTimer;
+    private static void RestoreSelection() => _selectionTimer = 0.3f;
+
+    private static void TickSelection(float dt)
+    {
+        if (_selectionTimer <= 0f || (_selectionTimer -= dt) > 0f || !_localTab || _menu == null) return;
+        var selected = EventSystem.current?.currentSelectedGameObject;
+        if (selected != null && selected.activeInHierarchy) return;
+        _menu._createLobbyButton.GetComponent<NavigationElement>()?.Select();
+    }
+
+    // Normal launch, two screens or more: split screen or one screen per player.
+    public static void AskLayout(Action<bool> open)
+    {
+        var m = new GameModal();
+        m.SetHeader(T("Coop locale", "Local co-op"));
+        m.SetContent(T("Plusieurs écrans sont branchés. Comment voulez-vous jouer ?\n\n(Pour ne plus voir cette question : Coop locale > Options)",
+                       "Several screens are connected. How do you want to play?\n\n(To stop being asked: Local co-op > Options)"));
+        void Button(GameModalButtons button, string text, Action action)
+        {
+            m.SetButtonResult(button, (Il2CppSystem.Action)(Action)(() => { m.Hide(); RestoreSelection(); action?.Invoke(); }));
+            m.SetButtonText(button, text);
+        }
+        Button(GameModalButtons.Yes, T("Écran partagé", "Split screen"), () => open(false));
+        Button(GameModalButtons.No, T("Un écran chacun", "One screen each"), () => open(true));
+        Button(GameModalButtons.Cancel, T("Annuler", "Cancel"), null);
+        m.Build();
+    }
+
+    // World with two characters for the host: the solo one, and the one used in local co-op before 0.4.0.
+    public static void AskCharacter(Action<bool> choose)
+    {
+        var m = new GameModal();
+        m.SetHeader(T("Coop locale", "Local co-op"));
+        m.SetContent(T("Ce monde contient deux personnages pour toi : celui du solo, et celui d'une ancienne version de la coop locale.\n\nLequel veux-tu jouer ? Il servira en solo et en coop. L'autre est conservé.",
+                       "This world has two characters for you: the solo one, and one from an older version of local co-op.\n\nWhich one do you want to play? It will be used in solo and co-op. The other one is kept."));
+        void Button(GameModalButtons button, string text, Action action)
+        {
+            m.SetButtonResult(button, (Il2CppSystem.Action)(Action)(() => { m.Hide(); RestoreSelection(); action?.Invoke(); }));
+            m.SetButtonText(button, text);
+        }
+        Button(GameModalButtons.Yes, T("Solo", "Solo"), () => choose(false));
+        Button(GameModalButtons.No, T("Ancienne coop", "Older co-op"), () => choose(true));
+        Button(GameModalButtons.Cancel, T("Annuler", "Cancel"), null);
+        m.Build();
+    }
+
+    // The chosen screen is no longer connected: play on the others, or go and choose again.
+    public static void AskMissingScreen(string missing, Action play)
+    {
+        var m = new GameModal();
+        m.SetHeader(T("Coop locale", "Local co-op"));
+        m.SetContent(T($"L'écran choisi n'est plus branché ({missing}).", $"The chosen screen is no longer connected ({missing})."));
+        m.SetButtonResult(GameModalButtons.Yes, (Il2CppSystem.Action)(Action)(() => { m.Hide(); play(); }));
+        m.SetButtonText(GameModalButtons.Yes, T("Jouer quand même", "Play anyway"));
+        m.SetButtonResult(GameModalButtons.Cancel, (Il2CppSystem.Action)(Action)(() => { m.Hide(); RestoreSelection(); }));
+        m.SetButtonText(GameModalButtons.Cancel, T("Annuler", "Cancel"));
+        m.Build();
+    }
+
+    public static void ShowMessage(string text)
     {
         var m = new GameModal();
         m.SetHeader(T("Coop locale", "Local co-op"));
         m.SetContent(text);
-        m.SetButtonResult(GameModalButtons.Ok, (Il2CppSystem.Action)(Action)(() => m.Hide()));
+        m.SetButtonResult(GameModalButtons.Ok, (Il2CppSystem.Action)(Action)(() => { m.Hide(); RestoreSelection(); }));
         m.Build();
     }
 
@@ -225,14 +316,14 @@ public static class LocalMenu
     private static bool CreateLobbyPrefix()
     {
         if (!_localTab) return true;
-        try { OnHostClicked(); } catch (Exception e) { Log.LogError("Menu: " + e); }
+        try { if (Role.Active) OnHostClicked(); else Launcher.OnPlayClicked(); } catch (Exception e) { Log.LogError("Menu: " + e); }
         return false;
     }
 
     private static bool ShowLobbiesPrefix()
     {
         if (!_localTab) return true;
-        try { OnJoinClicked(); } catch (Exception e) { Log.LogError("Menu: " + e); }
+        try { if (Role.Active) OnJoinClicked(); else OptionsMenu.Show(); } catch (Exception e) { Log.LogError("Menu: " + e); }
         return false;
     }
 

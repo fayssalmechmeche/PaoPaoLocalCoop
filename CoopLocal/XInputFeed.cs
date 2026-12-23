@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
+using XInputState = CoopLocal.Relay.XInputState;
 
 namespace CoopLocal;
 
@@ -11,7 +12,7 @@ namespace CoopLocal;
 // Unity no longer reads Xbox controllers in a window that is not in the foreground, and its own
 // (frozen) reads overwrite what we send it. So each window gets a virtual gamepad
 // that belongs only to this player, filled with the state published by the
-// XInputRelay.exe relay (started by the launcher). Real controllers are disabled in both windows.
+// controller relay (see Relay). Real controllers are disabled in both windows.
 public static unsafe class XInputFeed
 {
     // State of a standard Unity gamepad (GamepadState, 'GPAD' format, 28 bytes):
@@ -128,17 +129,17 @@ public static unsafe class XInputFeed
             try
             {
                 // Also keep the file open: otherwise its name disappears and a restarted relay would not find it.
-                _relayMap = MemoryMappedFile.OpenExisting("Local\\PaoPaoCoopXInput");
+                _relayMap = MemoryMappedFile.OpenExisting(Relay.MapName);
                 _relay = _relayMap.CreateViewAccessor();
-                Plugin.Instance.Log.LogInfo("Virtual gamepad: XInputRelay relay connected");
+                Plugin.Instance.Log.LogInfo("Virtual gamepad: controller relay connected");
             }
             catch
             {
-                if (!_relayLogged) { _relayLogged = true; Plugin.Instance.Log.LogWarning("Virtual gamepad: XInputRelay relay not found, reading directly"); }
+                if (!_relayLogged) { _relayLogged = true; Plugin.Instance.Log.LogWarning("Virtual gamepad: controller relay not found yet, reading directly"); }
             }
         }
-        if (_relay == null) return XInputGetState((uint)slot, out st);
-        long o = slot * 20;
+        if (_relay == null) return Relay.XInputGetState((uint)slot, out st);
+        long o = slot * Relay.SlotSize;
         st = new XInputState
         {
             PacketNumber = _relay.ReadUInt32(o + 4),
@@ -208,15 +209,4 @@ public static unsafe class XInputFeed
     private static float Axis(short v) => Math.Max(-1f, v / 32767f);
 
     private static int MakeFourCC(char a, char b, char c, char d) => (a << 24) | (b << 16) | (c << 8) | d;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct XInputState
-    {
-        public uint PacketNumber;
-        public ushort Buttons;
-        public byte LeftTrigger, RightTrigger;
-        public short ThumbLX, ThumbLY, ThumbRX, ThumbRY;
-    }
-
-    [DllImport("xinput1_4.dll")] private static extern uint XInputGetState(uint userIndex, out XInputState state);
 }

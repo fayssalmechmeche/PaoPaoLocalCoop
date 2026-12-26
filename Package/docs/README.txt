@@ -44,6 +44,8 @@ CONTROLS
   - Each player uses their own gamepad. First gamepad plugged in = left window,
     second = right window (whoever hosts).
     With ONE gamepad only: it controls the right window; the left window uses keyboard/mouse.
+  - If a gamepad disconnects while playing (battery, idle), the other player is not affected. Turn it on again and
+    press a button: it goes back to the same player. If BOTH are off, turn on the left player's gamepad first.
   - Tool wheel: hold LB, aim with the RIGHT STICK, release LB.
   - The left window also accepts keyboard and mouse while it is in front.
 

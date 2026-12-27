@@ -30,7 +30,7 @@ Requirements: .NET 8 SDK, PAO PAO from Steam with BepInEx 6 IL2CPP installed and
 
 1. On a normal launch, the plugin only adds "Local co-op" (Play / Options) to the main menu. Solo and online co-op are not affected.
 2. Play restarts the game's own executable as window 1, and window 1 starts window 2 (`Launcher.cs`).
-3. Window 1 also starts the game's executable with `-batchmode -nographics --coop-relay` (`Relay.cs`). Windows only gives controller input to the window in front, so this windowless process reads the controllers with XInput and shares their state with both windows through shared memory. It stops when they are closed.
+3. Window 1 also starts the game's executable with `-batchmode -nographics --coop-relay` (`Relay.cs`). Windows only gives controller input to the window in front, so this windowless process reads the controllers with XInput and shares their state with both windows through shared memory. It also decides which controller belongs to which player (`ControllerSlots.cs`) and follows it if Steam Input moves it to another XInput slot while playing (`SteamPads.cs`). It stops when they are closed.
 4. The host uses the player's own platform account, like in solo, so it loads the solo character (`Session.cs`). Player 2 always has the id `0002`. Worlds hosted with 0.3.2 or older stored the host under the test id `0000`: `HostCharacter.cs` exchanges the two ids once, after a backup.
 
 ## What the mod changes

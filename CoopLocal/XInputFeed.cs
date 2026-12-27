@@ -23,7 +23,7 @@ public static unsafe class XInputFeed
     private const int EventSize = 24 + StateSize; // InputEvent header (20) + format (4) + state
 
     private static IntPtr _buffer = IntPtr.Zero;
-    private static bool _disabled;
+    private static bool _disabled, _released;
     private static uint _lastPacket = uint.MaxValue;
     private static float _keepAlive;
 
@@ -74,7 +74,13 @@ public static unsafe class XInputFeed
             LastCode = ReadState(Slot, out var st);
             LastPacket = st.PacketNumber;
             LastLX = st.ThumbLX;
-            if (LastCode != 0) return; // controller unplugged
+            if (LastCode != 0)
+            {
+                // Controller disconnected: without this, the character would keep walking until it is back.
+                if (!_released) { _released = true; Release(); }
+                return;
+            }
+            _released = false;
 
             _keepAlive += dt;
             if (st.PacketNumber == _lastPacket && _keepAlive < 0.5f) return; // nothing changed
@@ -89,28 +95,38 @@ public static unsafe class XInputFeed
         }
     }
 
-    // Window 1 (left) = 1st connected controller, window 2 = 2nd (or the only one if there is just one: window 1 then keeps keyboard/mouse).
+    // This player's slot, decided by the relay. While there is no relay (window 1 starts before it), decided here
+    // by the same rules.
+    private static readonly ControllerSlots _ownSlots = new();
+    private static readonly bool[] _connected = new bool[ControllerSlots.Count];
+    private static readonly ulong[] NoIds = new ulong[ControllerSlots.Count];
     private static float _slotCheck;
     private static void ChooseSlot()
     {
-        _slotCheck -= Time.unscaledDeltaTime;
-        if (_slotCheck > 0f && Slot >= 0) return;
-        _slotCheck = 1f;
-        int first = -1, second = -1;
-        for (int i = 0; i < 4; i++)
+        ConnectRelay();
+        int slot;
+        if (_relay != null)
+            slot = _relay.ReadInt32(Relay.PlayersOffset + (Role.IsFirstWindow ? 0 : 4)) - 1;
+        else
         {
-            if (ReadState(i, out _) != 0) continue;
-            if (first < 0) first = i; else if (second < 0) second = i;
+            _slotCheck -= Time.unscaledDeltaTime;
+            if (_slotCheck > 0f) return;
+            _slotCheck = 1f; // not on every frame: reading an empty slot is slow
+            for (int i = 0; i < _connected.Length; i++) _connected[i] = ReadState(i, out _) == 0;
+            _ownSlots.Update(_connected, _connected, NoIds); // too rare to see a button press: connected is enough
+            slot = Role.IsFirstWindow ? _ownSlots.Player1 : _ownSlots.Player2;
         }
-        int slot = Role.IsFirstWindow ? (second >= 0 ? first : -1)
-                                                 : (second >= 0 ? second : first);
-        if (slot != Slot)
-        {
-            Slot = slot;
-            _lastPacket = uint.MaxValue;
-            Plugin.Instance.Log.LogInfo(slot >= 0 ? $"Virtual gamepad: reading XInput controller #{slot}" : "Virtual gamepad: no controller for this player");
-            if (slot < 0) Send(default); // release everything
-        }
+        if (slot == Slot) return;
+        Slot = slot;
+        Plugin.Instance.Log.LogInfo(slot >= 0 ? $"Virtual gamepad: reading XInput controller #{slot}" : "Virtual gamepad: no controller for this player");
+        Release();
+    }
+
+    // Releases every button and stick; the next state read is sent even if its packet number has not changed.
+    private static void Release()
+    {
+        _lastPacket = uint.MaxValue;
+        Send(default);
     }
 
     // Reads a controller. In the game process, XInput stays frozen once the window has lost
@@ -121,23 +137,25 @@ public static unsafe class XInputFeed
     private static bool _relayLogged;
     public static bool RelayActive => _relay != null;
 
+    private static void ConnectRelay()
+    {
+        if (_relay != null || Time.unscaledTime < _nextRelayTry) return;
+        _nextRelayTry = Time.unscaledTime + 2f;
+        try
+        {
+            // Also keep the file open: otherwise its name disappears and a restarted relay would not find it.
+            _relayMap = MemoryMappedFile.OpenExisting(Relay.MapName);
+            _relay = _relayMap.CreateViewAccessor();
+            Plugin.Instance.Log.LogInfo("Virtual gamepad: controller relay connected");
+        }
+        catch
+        {
+            if (!_relayLogged) { _relayLogged = true; Plugin.Instance.Log.LogWarning("Virtual gamepad: controller relay not found yet, reading directly"); }
+        }
+    }
+
     private static uint ReadState(int slot, out XInputState st)
     {
-        if (_relay == null && Time.unscaledTime >= _nextRelayTry)
-        {
-            _nextRelayTry = Time.unscaledTime + 2f;
-            try
-            {
-                // Also keep the file open: otherwise its name disappears and a restarted relay would not find it.
-                _relayMap = MemoryMappedFile.OpenExisting(Relay.MapName);
-                _relay = _relayMap.CreateViewAccessor();
-                Plugin.Instance.Log.LogInfo("Virtual gamepad: controller relay connected");
-            }
-            catch
-            {
-                if (!_relayLogged) { _relayLogged = true; Plugin.Instance.Log.LogWarning("Virtual gamepad: controller relay not found yet, reading directly"); }
-            }
-        }
         if (_relay == null) return Relay.XInputGetState((uint)slot, out st);
         long o = slot * Relay.SlotSize;
         st = new XInputState
@@ -180,11 +198,7 @@ public static unsafe class XInputFeed
         uint buttons = 0;
         foreach (var (x, bit) in ButtonMap)
             if ((st.Buttons & x) != 0) buttons |= 1u << bit;
-        const int StickUsed = 12000; // ~0.37: above stick noise
-        if (buttons != 0 || st.LeftTrigger > 60 || st.RightTrigger > 60 ||
-            Math.Abs((int)st.ThumbLX) > StickUsed || Math.Abs((int)st.ThumbLY) > StickUsed ||
-            Math.Abs((int)st.ThumbRX) > StickUsed || Math.Abs((int)st.ThumbRY) > StickUsed)
-            LastActive = Time.unscaledTime;
+        if (st.InUse) LastActive = Time.unscaledTime;
 
         if (_buffer == IntPtr.Zero) _buffer = Marshal.AllocHGlobal(EventSize);
         var b = (byte*)_buffer;

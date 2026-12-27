@@ -51,6 +51,8 @@ public static class Relay
         var players = new ControllerSlots();
         var connected = new bool[ControllerSlots.Count];
         var inUse = new bool[ControllerSlots.Count];
+        var ids = new ulong[ControllerSlots.Count];
+        var sinceIds = Stopwatch.StartNew();
         string lastSummary = null;
         while (true)
         {
@@ -72,7 +74,14 @@ public static class Relay
                 connected[i] = code == 0;
                 inUse[i] = code == 0 && st.InUse;
             }
-            changed |= players.Update(connected, inUse);
+            // Which controller is in which slot can change at any time with Steam Input.
+            if (changed || sinceIds.ElapsedMilliseconds >= 20)
+            {
+                sinceIds.Restart();
+                SteamPads.Read(connected, ids);
+                changed = true; // only logged if the text is different
+            }
+            changed |= players.Update(connected, inUse, ids);
             view.Write(PlayersOffset + 0, players.Player1 + 1);
             view.Write(PlayersOffset + 4, players.Player2 + 1);
             if (changed) LogPlayers(players, connected, ref lastSummary);
@@ -95,12 +104,12 @@ public static class Relay
         }
     }
 
-    // With the time: the only trace of a controller that dropped out while playing.
+    // With the time: the only trace of a controller that dropped out or changed slots while playing.
     private static void LogPlayers(ControllerSlots players, bool[] connected, ref string last)
     {
         string Text(int slot) => slot == ControllerSlots.None ? "none" : $"#{slot}{(connected[slot] ? "" : " (disconnected)")}";
         string all = "";
-        for (int i = 0; i < connected.Length; i++) if (connected[i]) all += $" #{i}";
+        for (int i = 0; i < connected.Length; i++) if (connected[i]) all += $" #{i}{(SteamPads.Types[i] == null ? "" : $" ({SteamPads.Types[i]})")}";
         string summary = $"player 1 = {Text(players.Player1)}, player 2 = {Text(players.Player2)}, connected:{(all == "" ? " none" : all)}";
         if (summary == last) return;
         last = summary;

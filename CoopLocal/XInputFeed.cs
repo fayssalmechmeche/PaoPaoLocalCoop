@@ -99,6 +99,7 @@ public static unsafe class XInputFeed
     // by the same rules.
     private static readonly ControllerSlots _ownSlots = new();
     private static readonly bool[] _connected = new bool[ControllerSlots.Count];
+    private static readonly ulong[] NoIds = new ulong[ControllerSlots.Count];
     private static float _slotCheck;
     private static void ChooseSlot()
     {
@@ -112,7 +113,7 @@ public static unsafe class XInputFeed
             if (_slotCheck > 0f) return;
             _slotCheck = 1f; // not on every frame: reading an empty slot is slow
             for (int i = 0; i < _connected.Length; i++) _connected[i] = ReadState(i, out _) == 0;
-            _ownSlots.Update(_connected, _connected); // too rare to see a button press: connected is enough
+            _ownSlots.Update(_connected, _connected, NoIds); // too rare to see a button press: connected is enough
             slot = Role.IsFirstWindow ? _ownSlots.Player1 : _ownSlots.Player2;
         }
         if (slot == Slot) return;

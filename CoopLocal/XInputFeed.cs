@@ -70,6 +70,7 @@ public static unsafe class XInputFeed
             }
             ChooseSlot();
             if (Slot < 0) return;
+            KeepCurrent();
 
             LastCode = ReadState(Slot, out var st);
             LastPacket = st.PacketNumber;
@@ -87,6 +88,23 @@ public static unsafe class XInputFeed
             _disabled = true;
             Plugin.Instance.Log.LogError("Virtual gamepad: disabled after an error: " + e);
         }
+    }
+
+    // Keeps the virtual gamepad as Gamepad.current, for game code that reads it directly instead of through
+    // the input actions (probably the tool wheel: hold LB, aim with the right stick).
+    // Unity makes a gamepad current when it is added or when it sends a queued event. InputState.Change (see Send)
+    // does not: once a real controller is (re)connected, it would stay current although it is disabled,
+    // and its right stick always reads zero.
+    private static string _lastStolen = "";
+    private static void KeepCurrent()
+    {
+        var current = Gamepad.current;
+        if (current != null && current.deviceId == Pad.deviceId) return;
+        Pad.MakeCurrent();
+        string was = current == null ? "none" : $"{current.displayName} (id={current.deviceId})";
+        if (was == _lastStolen) return;
+        _lastStolen = was;
+        Plugin.Instance.Log.LogInfo($"Virtual gamepad: made current again (was: {was})");
     }
 
     // Window 1 (left) = 1st connected controller, window 2 = 2nd (or the only one if there is just one: window 1 then keeps keyboard/mouse).
